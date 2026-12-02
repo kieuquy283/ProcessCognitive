@@ -1,0 +1,15 @@
+{
+  "version": "SILVER_LLM_RESEARCH_PROTOCOL_V0.1_UNVALIDATED",
+  "research_protocol_locked": false,
+  "human_gold": false,
+  "rubric_sha256": "SET_SHA256_AFTER_FREEZING_ACTUAL_RUBRIC",
+  "labels": [
+    "ANSWER_REQUEST",
+    "EXPLANATION_REQUEST",
+    "REASONING_PRESENTATION",
+    "VERIFICATION",
+    "REVISION",
+    "INTERACTION_MANAGEMENT"
+  ],
+  "note": "Do not set locked=true until independent prompt/rubric/sampling/version are frozen; never claim human gold."
+}
