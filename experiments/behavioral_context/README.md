@@ -8,6 +8,7 @@ It studies context-aware student dialogue-act representation and the value of or
 ## Files
 - `e0_aggregate_audit.py`: reads a complete local official snapshot and writes aggregate QA only.
 - `e1_context_pilot.py`: E1 sampler for 280 real unlabeled turns, with disjoint sessions and no scores.
+- `e1b_consensus_audit.py`: development-only integrity and 179-consensus screening; writes a private case-ID review table under ignored `annotation_work/`.
 - `tests/`: synthetic unit tests; not empirical study findings.
 - `manifests/`: upstream revision marker and explicitly unapproved candidate labels.
 - `docs/E1_PROTOCOL.md`: instructions and human-label gating.

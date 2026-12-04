@@ -9,6 +9,7 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -41,6 +42,7 @@ INPUT_FIELDS = ("pilot_id", "current_utterance", "last_ai_response",
                 "prior_dialogue_json", "task_context_text")
 FORBIDDEN = ("pretest", "posttest", "score", "gain", "lift", "correctness",
              "is_correct", "grade", "outcome", "label", "rationale")
+ASSESSMENT_MENTION = re.compile(r"\b(?:pre[ -]?test|post[ -]?test)\b", re.IGNORECASE)
 
 
 def canonical(obj):
@@ -113,6 +115,12 @@ def prepare(args):
     if any(any(token in k.lower() for token in FORBIDDEN) and k not in ("label", "rationale") for k in rows[0]):
         raise ValueError("Outcome or label field in input schema")
     selected = [r for r in manifest if r["split"] == args.phase]
+    # A prior tutor turn can disclose assessment performance even when the
+    # spreadsheet has no score columns. Check only the selected phase.
+    for item in selected:
+        row = by_id[item["pilot_id"]]
+        if any(ASSESSMENT_MENTION.search(row.get(field, "")) for field in INPUT_FIELDS[1:]):
+            raise ValueError("Assessment reference in selected prompt content; redact privately before preparing batches")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     batches = []

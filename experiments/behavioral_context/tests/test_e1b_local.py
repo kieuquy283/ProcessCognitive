@@ -42,6 +42,12 @@ class E1BLocalTests(unittest.TestCase):
                 e.prepare(prep)
                 batches = e.read_json(root / "batches/batch_manifest.json")
                 self.assertEqual(len(batches["batches"]), 40)
+                sheet[0]["last_ai_response"] = "You missed this on your pre-test."
+                with (root / "sheet.csv").open("w", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=sheet[0]); w.writeheader(); w.writerows(sheet)
+                with self.assertRaisesRegex(ValueError, "Assessment reference"):
+                    e.prepare(SimpleNamespace(**{**vars(prep), "out": root / "blocked-batches"}))
+                self.assertFalse((root / "blocked-batches").exists())
                 outputs = []
                 for judge, family, model in (("A", "openai", "gpt-6.2-astra"),
                                              ("B", "google", "gemini-4-hydrogen")):
