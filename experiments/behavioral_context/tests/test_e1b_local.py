@@ -45,9 +45,14 @@ class E1BLocalTests(unittest.TestCase):
                 sheet[0]["last_ai_response"] = "You missed this on your pre-test."
                 with (root / "sheet.csv").open("w", newline="") as f:
                     w = csv.DictWriter(f, fieldnames=sheet[0]); w.writeheader(); w.writerows(sheet)
-                with self.assertRaisesRegex(ValueError, "Assessment reference"):
+                with self.assertRaisesRegex(ValueError, "Assessment/performance reference"):
                     e.prepare(SimpleNamespace(**{**vars(prep), "out": root / "blocked-batches"}))
                 self.assertFalse((root / "blocked-batches").exists())
+                sheet[0]["last_ai_response"] = "Your previous score was low."
+                with (root / "sheet.csv").open("w", newline="") as f:
+                    w = csv.DictWriter(f, fieldnames=sheet[0]); w.writeheader(); w.writerows(sheet)
+                with self.assertRaisesRegex(ValueError, "performance reference"):
+                    e.prepare(SimpleNamespace(**{**vars(prep), "out": root / "blocked-performance"}))
                 outputs = []
                 for judge, family, model in (("A", "openai", "gpt-6.2-astra"),
                                              ("B", "google", "gemini-4-hydrogen")):

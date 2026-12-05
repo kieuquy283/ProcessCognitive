@@ -43,6 +43,12 @@ INPUT_FIELDS = ("pilot_id", "current_utterance", "last_ai_response",
 FORBIDDEN = ("pretest", "posttest", "score", "gain", "lift", "correctness",
              "is_correct", "grade", "outcome", "label", "rationale")
 ASSESSMENT_MENTION = re.compile(r"\b(?:pre[ -]?test|post[ -]?test)\b", re.IGNORECASE)
+PERFORMANCE_MENTION = re.compile(
+    r"\b(?:baseline (?:score|performance)|"
+    r"(?:previous|earlier|past) (?:score|grade|result|performance)|"
+    r"(?:missed|got wrong|got right|correct on) (?:the |your )?(?:earlier|previous))\b",
+    re.IGNORECASE,
+)
 
 
 def canonical(obj):
@@ -119,8 +125,9 @@ def prepare(args):
     # spreadsheet has no score columns. Check only the selected phase.
     for item in selected:
         row = by_id[item["pilot_id"]]
-        if any(ASSESSMENT_MENTION.search(row.get(field, "")) for field in INPUT_FIELDS[1:]):
-            raise ValueError("Assessment reference in selected prompt content; redact privately before preparing batches")
+        if any(ASSESSMENT_MENTION.search(row.get(field, "")) or PERFORMANCE_MENTION.search(row.get(field, ""))
+               for field in INPUT_FIELDS[1:]):
+            raise ValueError("Assessment/performance reference in selected prompt content; clean privately before preparing batches")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     batches = []
