@@ -1,0 +1,36 @@
+name: StudentBench weak-behavior E4 E5 development study
+on:
+  pull_request:
+    paths:
+      - 'experiments/behavioral_context/weak_behavior_outcomes.py'
+      - '.github/workflows/studentbench-weak-behavior.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proxy-sequence-outcome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install -r experiments/behavioral_context/requirements-pilot.txt
+      - name: Pinned selective GRE Quant source
+        run: python experiments/behavioral_context/download_e8r_subset.py --out ./data --max-workers 12
+      - name: Run WEAK-PROXY E4 E5 on development only
+        run: |
+          python experiments/behavioral_context/weak_behavior_outcomes.py \
+            --data ./data --per-tutor 62 \
+            --out ./results/weak_proxy_E4_E5_DEVELOPMENT_AGGREGATE.json
+      - name: Upload aggregate metrics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weak-proxy-E4-E5-development-aggregate
+          path: results/weak_proxy_E4_E5_DEVELOPMENT_AGGREGATE.json
+          if-no-files-found: ignore
+          retention-days: 7
