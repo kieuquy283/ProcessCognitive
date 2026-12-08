@@ -1,0 +1,20 @@
+name: StudentBench silver judge audit software tests
+on:
+  pull_request:
+    paths:
+      - 'experiments/behavioral_context/silver_judge_audit.py'
+      - 'experiments/behavioral_context/tests/test_silver_judge_audit.py'
+      - '.github/workflows/studentbench-silver-judge.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-only-silver-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install pandas numpy scikit-learn pytest
+      - run: python -m pytest -q experiments/behavioral_context/tests/test_silver_judge_audit.py
