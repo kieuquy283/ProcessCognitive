@@ -1,4 +1,4 @@
-# Hybrid rule + semantic + Hydrogen, 50 sessions
+# Hybrid behavioral annotation with BGE and Hydrogen
 
 This is a separate unvalidated annotation method. It does not replace E1T or modify Wang T0. Private outputs stay in annotation_work/hybrid_hydrogen50_v2/. This implementation uses existing behavioral_representation utilities for causal context, SHA256 and Wang codes.
 
@@ -14,7 +14,7 @@ This is a separate unvalidated annotation method. It does not replace E1T or mod
 
 Assessment-bearing current messages are conservatively withheld from semantic embeddings and Hydrogen, and routed for LLM review of the remaining context. Raw originals remain in private output only. This can produce insufficient context; the filter can also over-remove material and cannot detect every indirect disclosure. It is a context-safety filter, not a behavior-label rule.
 
-## Current prepared run
+## Initial preparation record
 
 Sampling seed 20261217. The current frozen sample has 50 sessions and 1,238 turns, including 759 Quant and 479 Verbal turns. This is observed metadata, not a fabricated workload. Preparation and integrity checks completed. Encoder smoke test uses synthetic text only. Semantic training, routing and Hydrogen labeling are separate commands and have not been performed merely by preparing this directory.
 
@@ -50,15 +50,15 @@ The last command is a dry run. No Hydrogen generation is invoked. Training and p
 
 The tested installed CLI is agy 1.5.24. It lists gemini-4-hydrogen-medium and supports agy usage --json. Unlike the current online guide, this binary does not support agy login --status. Use actual CLI help and the account quota response. No API key is required when account authentication is active.
 
-Before enabling model calls, verify Use AI Credits / overage usage is disabled in Antigravity. The adapter requires an explicit confirmation flag, does not change account settings and refuses to run when quota cannot be parsed. It checks the Gemini Models group, records the five-hour reset ID and permits at most two windows. It preserves 20% remaining quota and pauses if the weekly limit is empty. It does not automatically wait for reset or spend purchased credits.
+Each model call passes useG1Credits=false as a session setting to disable paid-credit fallback. Persistent account settings remain unchanged. The adapter refuses generation when quota cannot be parsed. It checks the Gemini Models group, records the five-hour reset ID and permits at most two windows. It preserves 20% remaining quota and pauses if the weekly limit is empty. It does not automatically wait for reset or spend purchased credits.
 
 ```powershell
-python experiments/hybrid_hydrogen50/supervise.py --out $outputPath --execute --overages-disabled --max-batches 1
+python experiments/hybrid_hydrogen50/supervise.py --out $outputPath --execute --max-batches 1
 ```
 
 Inspect the first actual batch before increasing max-batches. To run multiple sequential batches, raise the explicit maximum. Use the same output directory to resume after a reset. A new five-hour window is recorded separately. If the second window ends before all targets finish, report PARTIAL.
 
-The adapter sends a single stream-json prompt through stdin per process, resumes the saved conversation for a fixed session group, and closes stdin after the prompt. This avoids Windows command-line length limits. It reads one result event, applies a file JSON Schema, fixed Hydrogen Medium, plan mode and sandbox. It records cumulative and incremental usage separately. It never uses bypass-permission flags. The prompt forbids tool use. This mode is an agent interface, not a guarantee that every model avoids attempting a tool; permission failures and other non-success results halt execution and preserve logs. Account quota changes include unrelated activity if any. The paid model path has not been exercised during implementation; a first live batch remains required to verify server behavior and account settings.
+The adapter sends a single stream-json prompt through stdin per process, resumes the saved conversation for a fixed session group, and closes stdin after the prompt. This avoids Windows command-line length limits. It reads one result event, applies a file JSON Schema, fixed Hydrogen Medium, plan mode and sandbox. It records cumulative and incremental usage separately. It never uses bypass-permission flags. The prompt forbids tool use. This mode is an agent interface, not a guarantee that every model avoids attempting a tool; permission failures and other non-success results halt execution and preserve logs. Account quota changes include unrelated activity if any. The live model path has been exercised on the first 50-session wave. Server schema compatibility and known completed-ID extras were repaired with original logs preserved. Actual label validity remains independently unassessed.
 
 ```powershell
 python experiments/hybrid_hydrogen50/workflow.py export --out $outputPath
@@ -132,3 +132,5 @@ python experiments/hybrid_hydrogen50/represent_run.py --source annotation_work/h
 R1/R2/R3 directly reuse behavioral_representation/core.py. R3 windows are distances among eligible learner utterances. Twenty seeded within-session permutations preserve all labels and unresolved states. Representation descriptive statistics and 2,000 paired session bootstrap replicates compare selected real-order metrics against the per-session shuffle mean. Pooled bootstraps preserve wave, domain and length strata. These analyses do not establish learning effectiveness, predictive value or independent label validity.
 
 Live CLI integration required an object-root output schema and a primary-label string validated locally because empty enum entries were rejected by the server. Previously committed extra IDs can be discarded, while duplicate or unknown IDs and missing targets remain errors. Original response logs and alignment records are preserved. These are transport repairs, with Wang T0 and semantic gates unchanged.
+
+Resumed annotation conversations retain previous Hydrogen outputs. This may introduce serial consistency and cross-session anchoring. Real-versus-shuffled structure can reflect annotation artifacts as well as learner ordering. The present run does not independently assess this risk or labeling accuracy. Context assessment quarantine is heuristic and cannot guarantee detection of every indirect disclosure.

@@ -21,7 +21,7 @@ def build(source,out,shuffles=20):
         if str(row.valid).lower()!='true' or row.split!='development' or str(row.e5_holdout).lower()!='false' or str(row.repeat_participant).lower()!='false':raise ValueError('Unauthorized session')
         f=f.sort_values('trajectory_position');seq=[r.primary_label if r.fit_status=='EXACT_FIT' else r.fit_status for r in f.itertuples()]
         if not set(seq)<=set(STATES):raise ValueError('Invalid states')
-        base=dict(session_id=sid,domain=manifest.domain,tutor=manifest.tutor,wave=int(manifest.get('wave',1)),length_stratum=int(manifest.length_stratum),split='development',pretest=row.pretest,posttest=row.posttest,assessment_form=row.assessment_form,tutor_messages=row.tutor_messages)
+        base=dict(annotation_protocol='hybrid_WangT0_BGE_Hydrogen_v1',quality='UNVALIDATED_PROVISIONAL',session_id=sid,domain=manifest.domain,tutor=manifest.tutor,wave=int(manifest.get('wave',1)),length_stratum=int(manifest.length_stratum),split='development',pretest=row.pretest,posttest=row.posttest,assessment_form=row.assessment_form,tutor_messages=row.tutor_messages)
         r1,r2,r3,t,g,centrality,ng=represent(seq);assert sum(r1['count_'+k] for k in STATES)==len(seq)
         flat={**{'r1_'+k:v for k,v in r1.items()},**{'r2_'+k:v for k,v in r2.items()},**{'r3_'+k:v for k,v in r3.items()}}
         for key,value in [('r1',r1),('r2',r2),('r3',r3),('combined',flat)]:features[key].append({**base,**value})
@@ -32,7 +32,7 @@ def build(source,out,shuffles=20):
         for window,table in g.items():
             assert sum(r['count'] for r in table)==sum(max(0,len(seq)-lag) for lag in range(1,window+1))
             if window==1:assert Counter({(r['source'],r['target']):r['count'] for r in table})==adjacent
-            edges.extend(dict(session_id=sid,window=window,**item) for item in table);nodes.extend(dict(session_id=sid,window=window,**item) for item in centrality[window]);weights=Counter()
+            edges.extend(dict(session_id=sid,window=window,**item) for item in table);nodes.extend(dict(session_id=sid,window=window,node_type='WANG_BEHAVIOR' if item['node'] in LABELS else 'UNRESOLVED_STATUS',**item) for item in centrality[window]);weights=Counter()
             for item in table:weights[item['source'],item['target']]+=item['weight']
             matrices.extend(dict(session_id=sid,window=window,source=x,target=y,weight=weights[x,y]) for x in STATES for y in STATES)
         for n,counts in ng.items():grams.extend(dict(session_id=sid,n=n,sequence='|'.join(k),count=v) for k,v in counts.items())
@@ -48,6 +48,8 @@ def build(source,out,shuffles=20):
     if features['combined']:
         feature_table=pd.DataFrame(features['combined'])
         full=full.merge(feature_table[['session_id']+[k for k in feature_table if k.startswith(('r1_','r2_','r3_'))]],on='session_id',how='left',validate='one_to_one')
+    full=full.merge(pd.DataFrame(cohort)[['session_id','represented','annotated']],on='session_id',how='left',validate='one_to_one')
+    full['annotation_protocol']='hybrid_WangT0_BGE_Hydrogen_v1';full['quality']='UNVALIDATED_PROVISIONAL'
     full.to_csv(out/'combined_all_sessions.csv',index=False)
     descriptions=[]
     for name in ['r1','r2','r3']:
@@ -83,8 +85,8 @@ def build(source,out,shuffles=20):
         fig.tight_layout();fig.savefig(out/'representation_distributions.png',dpi=160);plt.close(fig)
     dump(out/'statistics.json',summary)
     text='# Behavioral representations of provisional annotations\n\n'+f"Represented {summary['represented_sessions']}/{summary['selected_sessions']} selected sessions with {summary['represented_turns']} learner utterances. Status {summary['status']}. Used {shuffles} shuffled controls per session and 2,000 session bootstrap replicates.\n\n"
-    text+='Primary labels drive the sequences. Secondary labels remain in the annotation table and are excluded from these representations. R1 measures 14 labels, six groups, diversity and unresolved rates. R2 uses adjacent eligible learner utterances and retains unresolved states. R3 uses directed ordered co-occurrences at cumulative learner-turn distances 1, 2, 3 and 5, with 1/distance weights divided by the number of eligible pairs. Adjacency and nonadjacency remain separate. R3 includes strengths, PageRank, density, reciprocity and entropy. These edges do not establish causal or semantic dependency.\n\n'
-    text+='Twenty within-session permutations preserve the full state composition. R1 invariance, adjacent R2/R3 count agreement and window pair counts are asserted for every represented session. Paired contrasts compare real order with each session mean over shuffled controls. Two thousand bootstrap draws resample sessions within wave, domain and length stratum. Intervals describe selected order summaries conditional on unvalidated labels. They establish neither predictive value nor educational effectiveness. No ML, label-quality assessment, holdout access or score-driven feature selection is performed. Pretest and posttest are attached only after annotation for future analyses.\n\n'
+    text+='Primary labels drive the sequences. Secondary labels remain in the annotation table and are excluded from these representations. R1 measures 14 labels, six groups, diversity and unresolved rates. R2 uses adjacent eligible learner utterances and retains unresolved states. Entropies use base-two logarithms. R1 entropy is normalized over confirmed labels, with unresolved rates reported separately. R3 uses directed ordered co-occurrences at cumulative learner-turn distances 1, 2, 3 and 5, with 1/distance weights divided by the number of eligible pairs. Adjacency and nonadjacency remain separate. R3 includes strengths, PageRank, density, reciprocity and entropy. PageRank damping is .85, tolerance 1e-12 and maximum iterations 1000. Density and reciprocity exclude self-loops. Window-one R3 is derived from the extended R2 adjacency matrix and adds no independent ordered observations. Larger windows include nonadjacent pairs. Status nodes explicitly preserve unresolved classification, so network summaries can also reflect annotation uncertainty. These edges do not establish causal or semantic dependency. Retained prior annotation outputs may induce serial consistency. Shuffle contrasts can therefore reflect annotation artifacts as well as learner ordering.\n\n'
+    text+='Twenty within-session permutations preserve the full state composition. R1 invariance, adjacent R2/R3 count agreement and window pair counts are asserted for every represented session. Paired contrasts compare real order with each session mean over shuffled controls. Two thousand bootstrap draws resample sessions within wave, domain and length stratum. Reported intervals are pointwise and exploratory. Intervals describe selected order summaries conditional on unvalidated labels and the observed session shuffle means, with no additional resampling of within-session shuffle replicates. They establish neither predictive value nor educational effectiveness. No learning-outcome prediction model, independent label-quality assessment, holdout access or score-driven feature selection is performed. Pretest and posttest are attached only after annotation for future analyses.\n\n'
     if intervals:
         text+='| Domain | Metric | Sessions | Real mean | Shuffle mean | Difference | CI lower | CI upper |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n'
         for row in intervals:
