@@ -55,8 +55,8 @@ def read(p):
 
 
 def config(out):
-    c=json.loads((out/'config.json').read_text())
-    p=json.loads((out/'provenance.json').read_text())
+    c=json.loads((out/'config.json').read_text(encoding='utf8'))
+    p=json.loads((out/'provenance.json').read_text(encoding='utf8'))
     for f in ['config.json','codebook_T0.md','sampling_manifest.csv']:
         if sha(out/f)!=p['frozen'][f]:raise ValueError('Frozen input changed '+f)
     return c,p
@@ -65,7 +65,9 @@ def config(out):
 def prepare(a):
     if a.out.exists():raise ValueError('Preserve existing run')
     a.out.mkdir(parents=True)
-    c=json.loads(Path(__file__).with_name('config.json').read_text())
+    c=json.loads(Path(__file__).with_name('config.json').read_text(encoding='utf8'))
+    if getattr(a,'embedding_model',None):c.update(embedding_model=a.embedding_model,version='hybrid50-'+a.embedding_model.replace('/','_')+'-unvalidated')
+    if getattr(a,'seed',None) is not None:c['seed']=a.seed
     s=read(a.source/'sessions_private.csv')
     allowed=s[s.valid.astype(str).str.lower().eq('true') & s.split.eq('development') &
               s.e5_holdout.astype(str).str.lower().eq('false') & s.repeat_participant.astype(str).str.lower().eq('false')]
@@ -97,9 +99,9 @@ def prepare(a):
     if set(teacher.session_id)&set(sample.session_id):raise ValueError('Teacher leakage')
     teacher.to_csv(a.out/'teachers_private.csv',index=False)
     shutil.copy2(a.source/'codebook_T0.md',a.out/'codebook_T0.md')
-    shutil.copy2(Path(__file__).with_name('config.json'),a.out/'config.json')
+    dump(a.out/'config.json',c)
     dump(a.out/'provenance.json',dict(status='PREPARED',source=str(a.source.resolve()),
-        quality='UNVALIDATED_PROVISIONAL',teacher_protocols=teacher.teacher_protocol.value_counts().to_dict(),
+        quality='UNVALIDATED_PROVISIONAL',teacher_count=len(teacher),teacher_protocols=teacher.teacher_protocol.value_counts().to_dict(),
         frozen={f:sha(a.out/f) for f in ['config.json','codebook_T0.md','sampling_manifest.csv']},
         teacher_sha=sha(a.out/'teachers_private.csv'),turns_sha=sha(a.out/'turns_private.csv'),
         source_provenance_sha=sha(a.source/'provenance.json')))
@@ -175,7 +177,7 @@ def train(a):
     features=a.out/'teacher_features.npy'
     fingerprint=hashlib.sha256((p['teacher_sha']+sha(Path(__file__))+json.dumps(c,sort_keys=True)).encode()).hexdigest()
     stamp=a.out/'feature_fingerprint.json'
-    if features.exists() and stamp.exists() and json.loads(stamp.read_text())==fingerprint:x=np.load(features)
+    if features.exists() and stamp.exists() and json.loads(stamp.read_text(encoding='utf8'))==fingerprint:x=np.load(features)
     else:
         enc.warm(source,[(r.session_id,r.trajectory_position,r.student_text) for r in teacher.itertuples()])
         for i,r in enumerate(teacher.itertuples()):
@@ -191,7 +193,7 @@ def train(a):
     neighbors=x[valid]/np.maximum(norm,1e-12)
     joblib.dump(dict(neighbors=neighbors,neighbor_labels=teacher.loc[valid,'primary_label'].to_numpy(),fingerprint=fingerprint,fine=fine,fit=fit,support=teacher.loc[valid,'primary_label'].value_counts().to_dict()),a.out/'semantic.joblib')
     dump(a.out/'semantic_metadata.json',dict(teacher_rows=len(teacher),teacher_sha=p['teacher_sha'],
-        model=c['embedding_model'],unsupported_labels=sorted(set(LABELS)-set(fine.classes_)),
+        model=c['embedding_model'],embedding_dimension=enc.dim,feature_dimension=x.shape[1],unsupported_labels=sorted(set(LABELS)-set(fine.classes_)),
         context='current,last AI,task,mean of all permitted prior message embeddings',
         chunk_characters=c['chunk_characters'],quality_verified=False,
         artifacts={str(f.relative_to(a.out/'model_cache')):sha(f) for f in (a.out/'model_cache').rglob('*') if f.is_file() and f.suffix in ['.onnx','.json']},
@@ -204,7 +206,7 @@ def predict(a):
     c,p=config(a.out);source=Path(p['source']);m=joblib.load(a.out/'semantic.joblib');enc=Encoder(a.out,c)
     run_fingerprint=sha(a.out/'semantic.joblib')+sha(Path(__file__))+sha(Path(__file__).with_name('rules.py'))
     routing_stamp=a.out/'routing_fingerprint.json'
-    if (a.out/'routing.csv').exists() and (not routing_stamp.exists() or json.loads(routing_stamp.read_text())!=run_fingerprint):raise ValueError('Routing inputs changed; use fresh output')
+    if (a.out/'routing.csv').exists() and (not routing_stamp.exists() or json.loads(routing_stamp.read_text(encoding='utf8'))!=run_fingerprint):raise ValueError('Routing inputs changed; use fresh output')
     dump(routing_stamp,run_fingerprint)
     turns=read(a.out/'turns_private.csv')
     if sha(a.out/'turns_private.csv')!=p['turns_sha']:raise ValueError('Target changed')
@@ -257,7 +259,7 @@ def batch(a):
         ordered=queue.groupby('session_id').size().sort_values(kind='stable').index.tolist()
         groups=[list(group) for group in np.array_split(ordered,max(1,(len(ordered)+c['batch_sessions']-1)//c['batch_sessions']))] if ordered else []
         dump(groups_file,groups)
-    groups=json.loads(groups_file.read_text())
+    groups=json.loads(groups_file.read_text(encoding='utf8'))
     active=next((g for g in groups if set(g)&set(pending_all.session_id)),[])
     pending=pending_all[pending_all.session_id.isin(active)].drop_duplicates('session_id')
     packet=[]
@@ -325,5 +327,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command',choices=['prepare','doctor','train','predict','batch','validate','export'])
     parser.add_argument('--source',type=Path)
+    parser.add_argument('--embedding-model',help='Override encoder only for a newly prepared run')
+    parser.add_argument('--seed',type=int,help='Sampling seed for a newly prepared run')
     parser.add_argument('--out',type=Path,required=True)
     args=parser.parse_args();globals()[args.command](args)

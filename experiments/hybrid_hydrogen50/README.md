@@ -48,7 +48,7 @@ The last command is a dry run. No Hydrogen generation is invoked. Training and p
 
 ## Hydrogen execution and supervision
 
-The tested installed CLI is agy 1.5.24. It lists gemini-4-hydrogen-medium and supports agy usage --json. Unlike the current online guide, this binary does not support agy login --status. Use actual CLI help and the account quota response. No API key is required when account authentication is active.
+Initial implementation checked agy 1.5.24. The current live run observed agy 1.5.32. It lists gemini-4-hydrogen-medium and supports agy usage --json. Unlike the current online guide, this binary does not support agy login --status. Use actual CLI help and the account quota response. No API key is required when account authentication is active.
 
 Each model call passes useG1Credits=false as a session setting to disable paid-credit fallback. Persistent account settings remain unchanged. The adapter refuses generation when quota cannot be parsed. It checks the Gemini Models group, records the five-hour reset ID and permits at most two windows. It preserves 20% remaining quota and pauses if the weekly limit is empty. It does not automatically wait for reset or spend purchased credits.
 
@@ -134,3 +134,26 @@ R1/R2/R3 directly reuse behavioral_representation/core.py. R3 windows are distan
 Live CLI integration required an object-root output schema and a primary-label string validated locally because empty enum entries were rejected by the server. Previously committed extra IDs can be discarded, while duplicate or unknown IDs and missing targets remain errors. Original response logs and alignment records are preserved. These are transport repairs, with Wang T0 and semantic gates unchanged.
 
 Resumed annotation conversations retain previous Hydrogen outputs. This may introduce serial consistency and cross-session anchoring. Real-versus-shuffled structure can reflect annotation artifacts as well as learner ordering. The present run does not independently assess this risk or labeling accuracy. Context assessment quarantine is heuristic and cannot guarantee detection of every indirect disclosure.
+
+## Completed 100-session run
+
+Both waves completed with 2,342 provisional annotations and no pending turns. Nine turns were provisionally accepted by the semantic stage and 2,333 were annotated by Hydrogen. All 100 sessions were represented with R1/R2/R3, 20 within-session shuffle controls each and 2,000 session bootstrap replicates. Structural audit passes for all annotation IDs, text, positions, split restrictions and representation/control invariants. This does not validate semantic accuracy.
+
+```powershell
+python experiments/hybrid_hydrogen50/audit_run.py --out annotation_work/hybrid_bge100
+python experiments/hybrid_hydrogen50/publish_report.py --source annotation_work/hybrid_bge100 --reports annotation_work/reproduced_aggregate_reports
+```
+
+The aggregate summary and two detailed reports are under reports/StudentBench_Hybrid100*. Detailed dialogue, annotations, features, matrices, graph data and controls remain private in annotation_work/hybrid_bge100/. Annotation and representation statistics are independently stored in their statistics.json files. Publication writes only aggregate Markdown and aggregate figures and refuses to overwrite an existing summary. Source outcome fields remain separate from behavioral feature names in representations/feature_dictionary.json.
+
+## Fresh BGE reproduction
+
+Private source data, verified split metadata and frozen inherited teacher annotations must be available first. This command prepares a fresh BGE run directly, without needing a manually edited config. Model and seed overrides apply only during preparation. Preparation refuses existing outputs. Under the same upstream files the seed reproduces the first-wave selected session manifest.
+
+```powershell
+python experiments/hybrid_hydrogen50/workflow.py prepare --source annotation_work/behavioral_full --out annotation_work/hybrid_bge_reproduction --embedding-model BAAI/bge-base-en-v1.5 --seed 20261217
+python experiments/hybrid_hydrogen50/workflow.py train --out annotation_work/hybrid_bge_reproduction
+python experiments/hybrid_hydrogen50/workflow.py predict --out annotation_work/hybrid_bge_reproduction
+```
+
+Fresh training and embedding require CPU time and public model downloads. For a short video demo, existing frozen outputs support audit, aggregate statistics and representation generation in a fresh output directory without additional Hydrogen calls. Future provider generations need not reproduce identical annotations because generation seed and temperature were not exposed by the CLI.

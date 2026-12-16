@@ -13,6 +13,7 @@ def build(source,out,shuffles=20):
     c,p=config(source);a=read(source/'annotations_provisional.csv');m=read(source/'sampling_manifest.csv');meta=read(Path(p['source'])/'sessions_private.csv').set_index('session_id')
     if not a.utterance_id.is_unique:raise ValueError('Duplicate annotations')
     out.mkdir(parents=True);features={k:[] for k in ['r1','r2','r3','combined']};sequences=[];transitions=[];edges=[];nodes=[];matrices=[];grams=[];controls=[];cohort=[];contrasts=[]
+    feature_catalog={}
     metrics=['r2_fine_conditional_entropy','r2_coarse_conditional_entropy','r2_fine_self_rate','r2_coarse_self_rate','r2_status_conditional_entropy','r2_status_self_rate','r3_w2_density','r3_w3_density','r3_w5_density','r3_w5_reciprocity','r3_w5_edge_entropy']
     for sid,f in a.groupby('session_id',sort=True):
         manifest=m.set_index('session_id').loc[sid];complete=f.annotation_status.eq('PROVISIONAL').all() and len(f)==manifest.turns;cohort.append(dict(session_id=sid,represented=bool(complete),eligible=len(f),annotated=int(f.annotation_status.eq('PROVISIONAL').sum())))
@@ -22,7 +23,7 @@ def build(source,out,shuffles=20):
         f=f.sort_values('trajectory_position');seq=[r.primary_label if r.fit_status=='EXACT_FIT' else r.fit_status for r in f.itertuples()]
         if not set(seq)<=set(STATES):raise ValueError('Invalid states')
         base=dict(annotation_protocol='hybrid_WangT0_BGE_Hydrogen_v1',quality='UNVALIDATED_PROVISIONAL',session_id=sid,domain=manifest.domain,tutor=manifest.tutor,wave=int(manifest.get('wave',1)),length_stratum=int(manifest.length_stratum),split='development',pretest=row.pretest,posttest=row.posttest,assessment_form=row.assessment_form,tutor_messages=row.tutor_messages)
-        r1,r2,r3,t,g,centrality,ng=represent(seq);assert sum(r1['count_'+k] for k in STATES)==len(seq)
+        r1,r2,r3,t,g,centrality,ng=represent(seq);feature_catalog={key:list(value) for key,value in [('r1',r1),('r2',r2),('r3',r3)]};assert sum(r1['count_'+k] for k in STATES)==len(seq)
         flat={**{'r1_'+k:v for k,v in r1.items()},**{'r2_'+k:v for k,v in r2.items()},**{'r3_'+k:v for k,v in r3.items()}}
         for key,value in [('r1',r1),('r2',r2),('r3',r3),('combined',flat)]:features[key].append({**base,**value})
         sequences.extend(dict(session_id=sid,utterance_id=r.utterance_id,trajectory_position=r.trajectory_position,state=state) for r,state in zip(f.itertuples(),seq))
@@ -60,6 +61,7 @@ def build(source,out,shuffles=20):
             for metric in numeric:
                 x=part[metric];descriptions.append(dict(method=name,domain=domain,metric=metric,n=len(x),mean=float(x.mean()),std=float(x.std()) if len(x)>1 else None,median=float(x.median()),minimum=float(x.min()),maximum=float(x.max())))
     pd.DataFrame(descriptions).to_csv(out/'representation_statistics.csv',index=False)
+    dump(out/'feature_dictionary.json',dict(behavioral_features=feature_catalog,combined_feature_prefixes=['r1_','r2_','r3_'],assessment_metadata=['pretest','posttest','assessment_form'],outcome_not_a_behavioral_predictor=['posttest'],note='Assessment columns are attached after annotation and are excluded from behavioral feature vectors. No outcome prediction is trained here.'))
     intervals=[];rng=np.random.default_rng(c['seed'])
     paired=pd.DataFrame(contrasts)
     for metric,f in paired.groupby('metric') if len(paired) else []:

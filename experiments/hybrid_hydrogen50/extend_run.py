@@ -25,7 +25,7 @@ def prepare(parent,out,seed):
     shutil.copytree(parent/'model_cache',out/'model_cache')
     c.update(version='hybrid-bge-wave2-unvalidated',seed=seed,quota_ledger=str((parent/'quota_windows.json').resolve()))
     dump(out/'config.json',c)
-    q=dict(p);q.update(parent_run=str(parent.resolve()),method_version=c['version'],sampling_seed=seed,semantic_training_seed=json.loads((parent/'config.json').read_text())['seed'],reused_model_sha256=sha(parent/'semantic.joblib'),turns_sha=sha(out/'turns_private.csv'),teacher_sha=sha(out/'teachers_private.csv'),excluded_previous_manifest_sha=sha(parent/'sampling_manifest.csv'))
+    q=dict(p);q.update(parent_run=str(parent.resolve()),method_version=c['version'],sampling_seed=seed,semantic_training_seed=json.loads((parent/'config.json').read_text(encoding='utf8'))['seed'],reused_model_sha256=sha(parent/'semantic.joblib'),turns_sha=sha(out/'turns_private.csv'),teacher_sha=sha(out/'teachers_private.csv'),excluded_previous_manifest_sha=sha(parent/'sampling_manifest.csv'))
     q['frozen']={name:sha(out/name) for name in ['config.json','codebook_T0.md','sampling_manifest.csv']};q.pop('output_sha256',None);dump(out/'provenance.json',q)
     if set(sample.session_id)&(set(first.session_id)|set(teachers.session_id)):raise ValueError('Overlap')
     dump(out/'checkpoint.json',dict(status='PREPARED',sessions=len(sample),turns=len(turns),quality_verified=False));print(sample.groupby('domain').turns.agg(['count','sum']).to_string())
@@ -35,7 +35,7 @@ def warm(out):
 
 def merge(first,second,out):
     if out.exists():raise ValueError('Preserve existing merged run')
-    c,p=config(first);d,q=config(second)
+    c,p=config(first);d,q=config(second);second_provenance=q
     if sha(first/'codebook_T0.md')!=sha(second/'codebook_T0.md') or sha(first/'semantic.joblib')!=sha(second/'semantic.joblib'):raise ValueError('Different models or taxonomy')
     out.mkdir(parents=True)
     for name in ['sampling_manifest.csv','turns_private.csv','annotations_provisional.csv']:
@@ -49,7 +49,9 @@ def merge(first,second,out):
         if not combined[key].is_unique:raise ValueError('Duplicate merged IDs')
         combined.to_csv(out/name,index=False)
     shutil.copy2(first/'codebook_T0.md',out/'codebook_T0.md');c.update(version='hybrid-bge100-pooled-unvalidated');dump(out/'config.json',c)
-    q=dict(p);q.update(parent_runs=[str(first.resolve()),str(second.resolve())],parent_annotation_sha256=[sha(x/'annotations_provisional.csv') for x in [first,second]],turns_sha=sha(out/'turns_private.csv'));q['frozen']={name:sha(out/name) for name in ['config.json','codebook_T0.md','sampling_manifest.csv']};q.pop('output_sha256',None);dump(out/'provenance.json',q)
+    q=dict(p);q['method_version']=c['version'];q.pop('parent_run',None);q['trajectory_hashes']={**p.get('trajectory_hashes',{}),**second_provenance.get('trajectory_hashes',{})};q.update(parent_runs=[str(first.resolve()),str(second.resolve())],parent_annotation_sha256=[sha(x/'annotations_provisional.csv') for x in [first,second]],turns_sha=sha(out/'turns_private.csv'));q['frozen']={name:sha(out/name) for name in ['config.json','codebook_T0.md','sampling_manifest.csv']};q.pop('output_sha256',None)
+    manifest=read(out/'sampling_manifest.csv');q['sampling_summary']={'waves':manifest.wave.nunique(),'sessions':len(manifest),'domain_counts':manifest.domain.value_counts().to_dict(),'wave_counts':{str(k):int(v) for k,v in manifest.wave.value_counts().items()}}
+    dump(out/'provenance.json',q)
     (out/'hydrogen_logs').mkdir()
     for wave,source in [(1,first),(2,second)]:
         for f in (source/'hydrogen_logs').glob('*.usage.json'):shutil.copy2(f,out/'hydrogen_logs'/f'wave{wave}_{f.name}')

@@ -69,7 +69,7 @@ def run(a):
     if not exe:raise ValueError('agy missing')
     snapshot,buckets=quota(exe)
     budget_file=Path(c.get('quota_ledger',str(a.out/'quota_windows.json')))
-    windows=json.loads(budget_file.read_text()) if budget_file.exists() else []
+    windows=json.loads(budget_file.read_text(encoding='utf8')) if budget_file.exists() else []
     current=buckets['5h'];weekly=buckets['weekly']
     def same_window(w):
         first=datetime.fromisoformat(w['reset_time'].replace('Z','+00:00'));second=datetime.fromisoformat(current['reset_time'].replace('Z','+00:00'))
@@ -88,13 +88,13 @@ def run(a):
     if list(log.glob('*.timeout.json')):raise ValueError('Unreconciled timeout requires recovery before new generation')
     costs=[]
     for f in log.glob('*.usage.json'):
-        u=json.loads(f.read_text());cost=u.get('quota_cost',0)
+        u=json.loads(f.read_text(encoding='utf8'));cost=u.get('quota_cost',0)
         if isinstance(cost,(int,float)) and cost>0:costs.append(cost)
     if costs and available-c['quota_reserve_fraction']<max(costs)*1.5:raise ValueError('PAUSED_QUOTA: predicted batch cost exceeds reserve')
     state_file=a.out/'conversation.json'
-    state=json.loads(state_file.read_text()) if state_file.exists() else {}
+    state=json.loads(state_file.read_text(encoding='utf8')) if state_file.exists() else {}
     packet_sessions={r['utterance_id'].rsplit('|',1)[0] for r in packet}
-    groups=json.loads((a.out/'batch_groups.json').read_text())
+    groups=json.loads((a.out/'batch_groups.json').read_text(encoding='utf8'))
     session_ids=next(g for g in groups if packet_sessions<=set(g))
     # Resume only while the exact same independent session group remains active.
     continuing=state.get('sessions')==session_ids

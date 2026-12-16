@@ -86,8 +86,8 @@ class RulesTests(unittest.TestCase):
             with patch.object(hydrogen,'config',return_value=({},{})),patch.object(hydrogen,'batch'),patch.object(hydrogen,'quota') as quota:
                 hydrogen.run(Namespace(out=out,execute=False))
                 quota.assert_not_called()
-            self.assertEqual(json.loads((out/'hydrogen_decisions.json').read_text()),commit['decisions'])
-            self.assertEqual(json.loads((out/'conversation.json').read_text()),commit['conversation'])
+            self.assertEqual(json.loads((out/'hydrogen_decisions.json').read_text(encoding='utf8')),commit['decisions'])
+            self.assertEqual(json.loads((out/'conversation.json').read_text(encoding='utf8')),commit['conversation'])
 
     def test_bge_dimension_and_warm_cache(self):
         import tempfile
