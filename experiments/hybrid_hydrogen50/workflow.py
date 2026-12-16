@@ -255,7 +255,8 @@ def batch(a):
     groups_file=a.out/'batch_groups.json'
     if not groups_file.exists():
         ordered=queue.groupby('session_id').size().sort_values(kind='stable').index.tolist()
-        dump(groups_file,[ordered[i:i+c['batch_sessions']] for i in range(0,len(ordered),c['batch_sessions'])])
+        groups=[list(group) for group in np.array_split(ordered,max(1,(len(ordered)+c['batch_sessions']-1)//c['batch_sessions']))] if ordered else []
+        dump(groups_file,groups)
     groups=json.loads(groups_file.read_text())
     active=next((g for g in groups if set(g)&set(pending_all.session_id)),[])
     pending=pending_all[pending_all.session_id.isin(active)].drop_duplicates('session_id')

@@ -40,8 +40,8 @@ def analyze(out,reps=2000):
         row.update({k.lower()+'_rate':row[k]/n if n else None for k in ['EXACT_FIT']+UNRESOLVED})
         row.update(strict_coverage=row['EXACT_FIT']/n if n else None,potential_coverage=(row['EXACT_FIT']+row['AMBIGUOUS'])/n if n else None);domains.append(row)
         for k in LABELS:
-            hit=f.state.eq(k);labels.append(dict(domain=domain,label=k,count=int(hit.sum()),percent_evaluated=float(100*hit.sum()/n) if n else None,sessions=f[hit].session_id.nunique(),mean_session_fraction=float(f.assign(hit=hit).groupby('session_id').hit.mean().mean())))
-        for k in GROUPS:categories.append(dict(domain=domain,category=k,count=int(f.category.eq(k).sum()),percent_evaluated=float(100*f.category.eq(k).sum()/n) if n else None))
+            hit=f.state.eq(k);labels.append(dict(domain=domain,label=k,count=int(hit.sum()),percent_evaluated=float(100*hit.sum()/n) if n else None,percent_confirmed=float(100*hit.sum()/row['EXACT_FIT']) if row['EXACT_FIT'] else None,sessions=f[hit].session_id.nunique(),mean_session_fraction=float(f.assign(hit=hit).groupby('session_id').hit.mean().mean())))
+        for k in GROUPS:categories.append(dict(domain=domain,category=k,count=int(f.category.eq(k).sum()),percent_evaluated=float(100*f.category.eq(k).sum()/n) if n else None,percent_confirmed=float(100*f.category.eq(k).sum()/row['EXACT_FIT']) if row['EXACT_FIT'] else None))
     a.groupby(['domain','tutor','label_source','state']).size().rename('count').reset_index().to_csv(out/'tutor_domain_distribution.csv',index=False)
     for name,table in [('domain_comparison',domains),('label_distribution',labels),('category_distribution',categories)]:pd.DataFrame(table).to_csv(out/(name+'.csv'),index=False)
     fine,coarse,extended,bigrams,trigrams=[Counter() for _ in range(5)];pairs=affected=0
@@ -65,8 +65,31 @@ def analyze(out,reps=2000):
     fig,ax=plt.subplots(figsize=(10,4));ax.bar(LABELS,[int(a.state.eq(k).sum()) for k in LABELS]);ax.set_ylabel('Provisional EXACT_FIT primary labels');fig.tight_layout();fig.savefig(out/'label_distribution.png',dpi=160);plt.close(fig)
     report='# Hybrid BGE annotation experiment\n\n'+f"Status {result['status']}. Evaluated {result['evaluated_turns']}/{len(a)} turns. Completed sessions {result['completed_sessions']}/{len(sessions)}. All labels are unvalidated provisional decisions.\n\n"+'```text\n'+pd.DataFrame(domains).to_string(index=False)+'\n```\n\n'
     report+='Coverage denominators include evaluated turns only. Pending turns remain explicit. EXACT_FIT primary labels alone enter label distributions. Session-stratified percentile bootstrap resamples sessions within domain and length stratum. Intervals describe sampling variation conditional on machine labels and exclude annotation error. Quant-minus-Verbal comparisons are exploratory. No confirmatory significance, accuracy, agreement, learning-effect or causal claims are made.\n\n'
-    report+='The sample balances domains and length strata and excludes teacher sessions, holdouts and published repeats. Results do not estimate natural StudentBench frequencies. Session IDs do not establish independent individuals. Partial completion may bias distributions. Mixed teacher protocols, unsupported RFQ, lossy context pooling, assessment redaction and a single generative source limit semantic validity. Routing sources are selected by difficulty and are not independent annotators. Review CSVs await qualitative analysis. Taxonomy extensions require further evidence.\n\n'
+    report+='The sample balances domains and length strata and excludes teacher sessions, holdouts and published repeats. Results do not estimate natural StudentBench frequencies. Session IDs do not establish independent individuals. Partial completion may bias distributions. Mixed teacher protocols, unsupported semantic classes, lossy context pooling, assessment redaction and a single generative source limit semantic validity. Routing sources are selected by difficulty and are not independent annotators. Review CSVs await qualitative analysis. Taxonomy extensions require further evidence.\n\n'
     report+=f'Adjacent pairs {pairs}; pairs affected by unresolved or pending states {affected}. Such states remain in sequence. Fine and coarse matrices never join across removed turns or sessions. Raw dialogue and detailed labels remain private. Runtime, source and artifact hashes are recorded in provenance.json.\n'
+    def table(rows,columns):
+        return '| '+' | '.join(columns)+' |\n| '+' | '.join(['---']*len(columns))+' |\n'+''.join('| '+' | '.join(str(r.get(k,'')) for k in columns)+' |\n' for r in rows)+'\n'
+    def percentage(x):return f'{100*x:.2f}%' if x is not None else 'NA'
+    interval={(r['domain'],r['metric']):(r['lower'],r['upper']) for r in ci}
+    report+='\n## Observed distributions\n\n'
+    summary_rows=[]
+    for row in domains:
+        summary_rows.append(dict(domain=row['domain'],sessions=row['sessions'],evaluated=row['evaluated'],pending=row['pending'],strict=percentage(row['strict_coverage']),potential=percentage(row['potential_coverage']),no_fit=percentage(row['no_fit_rate']),ambiguous=percentage(row['ambiguous_rate']),insufficient=percentage(row['insufficient_context_rate'])))
+    report+=table(summary_rows,['domain','sessions','evaluated','pending','strict','potential','no_fit','ambiguous','insufficient'])
+    label_rows=[]
+    for row in labels:
+        if row['domain']!='ALL':continue
+        lo,hi=interval[('ALL',row['label'])]
+        label_rows.append(dict(label=row['label'],count=row['count'],percent=f"{row['percent_evaluated']:.2f}%" if row['percent_evaluated'] is not None else 'NA',CI95=f'{100*lo:.2f}% to {100*hi:.2f}%' if lo is not None else 'NA',sessions=row['sessions']))
+    report+=table(label_rows,['label','count','percent','CI95','sessions'])
+    report+='Annotation sources '+json.dumps(a.label_source.value_counts().to_dict())+'.\n\n'
+    report+='Incremental CLI usage counters '+json.dumps(dict(usage))+'. Cache-read and thinking counters are retained separately and are not added to the CLI total-token field. These counters are not billed-dollar estimates.\n\n'
+    from fastembed import TextEmbedding
+    dim=next(item['dim'] for item in TextEmbedding.list_supported_models() if item['model']==c['embedding_model'])
+    teacher_count=len(read(out/'teachers_private.csv')) if (out/'teachers_private.csv').exists() else p.get('teacher_count','not recorded')
+    report+=f"The classifier uses {c['embedding_model']} with {dim}-dimensional ONNX embeddings and {4*dim} concatenated features, two balanced LogisticRegression heads and {teacher_count} inherited provisional teachers. Label probability {c['semantic_probability']}, fit probability {c['fit_probability']}, label margin {c['semantic_margin']}, fit margin {c['fit_margin']}, nearest similarity {c['neighbor_similarity']}, five-neighbor agreement {c['neighbor_agreement']} and minimum label support {c['minimum_examples_per_label']} were fixed before target routing. Gates were not calibrated as accuracy estimates. Hybrid routing does not demonstrate improved accuracy. Training teachers and sampled target sessions are disjoint.\n\n"
+    report+='Wang T0 is retained provisionally. Frequencies and coverage alone cannot justify adding categories, extending definitions or claiming transfer validity. NO_FIT and AMBIGUOUS inventories support a later qualitative review. Independent label assessment remains outstanding.\n\n'
+    report+='Sources include [Wang et al.](https://doi.org/10.1007/s10639-024-13195-9), [StudentBench pinned revision](https://huggingface.co/datasets/handshake-ai-research/studentbench/tree/304c8d63c726e72b60510bba3a44454fc0726721), and [BGE-base model card](https://huggingface.co/BAAI/bge-base-en-v1.5).\n'
     (out/'experiment_report.md').write_text(report,encoding='utf8');print(json.dumps(result,indent=2))
 
 if __name__=='__main__':
