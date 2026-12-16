@@ -112,11 +112,13 @@ class Encoder:
     def __init__(self,out,c):
         from fastembed import TextEmbedding
         self.out=out;self.c=c
+        descriptors=TextEmbedding.list_supported_models()
+        self.dim=next(m['dim'] for m in descriptors if m['model']==c['embedding_model'])
         self.db=sqlite3.connect(out/'embedding_cache.sqlite')
         self.db.execute('CREATE TABLE IF NOT EXISTS embeddings (key TEXT PRIMARY KEY, vector BLOB)')
         self.model=TextEmbedding(model_name=c['embedding_model'],cache_dir=str(out/'model_cache'),threads=c['embedding_threads'])
     def vector(self,text):
-        if not text:return np.zeros(384,dtype=np.float32)
+        if not text:return np.zeros(self.dim,dtype=np.float32)
         # Context compression is explicit. No future context is introduced.
         vectors=[]
         for i in range(0,len(text),self.c['chunk_characters']):
@@ -130,12 +132,37 @@ class Encoder:
             vectors.append(v)
         value=np.mean(vectors,axis=0);norm=np.linalg.norm(value)
         return value/norm if norm else value
+    def warm(self,source,records):
+        chunks={}
+        for n,(sid,pos,text) in enumerate(records):
+            ctx=context(argparse.Namespace(out=source),sid,int(pos))
+            text,_=safe_current(text)
+            values=[text,ctx['task']]+[r['text'] for r in ctx['prior'] if r['role']=='ai_tutor_message'][-1:]+[r['role']+' '+r['text'] for r in ctx['prior']]
+            for value in values:
+                for start in range(0,len(value),self.c['chunk_characters']):
+                    chunk=value[start:start+self.c['chunk_characters']]
+                    key=hashlib.sha256((self.c['embedding_model']+'|'+chunk).encode()).hexdigest()
+                    chunks[key]=chunk
+        missing=[(k,v) for k,v in chunks.items() if not self.db.execute('SELECT 1 FROM embeddings WHERE key=?',(k,)).fetchone()]
+        tokenizer=getattr(getattr(self.model,'model',None),'tokenizer',None)
+        missing.sort(key=lambda item:len(tokenizer.encode(item[1]).ids) if tokenizer else len(item[1]))
+        print('uncached embedding chunks',len(missing),flush=True)
+        for start in range(0,len(missing),32):
+            batch=missing[start:start+32]
+            vectors=self.model.embed([v for k,v in batch],batch_size=32)
+            for (key,_),vector in zip(batch,vectors):
+                v=np.asarray(vector,dtype=np.float32)
+                if v.shape!=(self.dim,):raise ValueError('Embedding dimension mismatch')
+                self.db.execute('INSERT OR IGNORE INTO embeddings VALUES (?,?)',(key,v.tobytes()))
+            self.db.commit()
+            if start%1024==0:print('embedding chunks',start,len(missing),flush=True)
+
     def features(self,source,sid,position,text):
         ctx=context(argparse.Namespace(out=source),sid,int(position))
         text,ctx['current_redacted']=safe_current(text)
         ai=next((r['text'] for r in reversed(ctx['prior']) if r['role']=='ai_tutor_message'),'')
         history=[self.vector(r['role']+' '+r['text']) for r in ctx['prior']]
-        prior=np.mean(history,axis=0) if history else np.zeros(384,dtype=np.float32)
+        prior=np.mean(history,axis=0) if history else np.zeros(self.dim,dtype=np.float32)
         return np.concatenate([self.vector(text),self.vector(ai),self.vector(ctx['task']),prior]),ctx
 
 
@@ -150,6 +177,7 @@ def train(a):
     stamp=a.out/'feature_fingerprint.json'
     if features.exists() and stamp.exists() and json.loads(stamp.read_text())==fingerprint:x=np.load(features)
     else:
+        enc.warm(source,[(r.session_id,r.trajectory_position,r.student_text) for r in teacher.itertuples()])
         for i,r in enumerate(teacher.itertuples()):
             text=getattr(r,'student_text','')
             v,_=enc.features(source,r.session_id,r.trajectory_position,text);rows.append(v)
@@ -182,6 +210,7 @@ def predict(a):
     if sha(a.out/'turns_private.csv')!=p['turns_sha']:raise ValueError('Target changed')
     file=a.out/'routing.csv';results=read(file).to_dict('records') if file.exists() else []
     seen={r['utterance_id'] for r in results}
+    enc.warm(source,[(r.session_id,r.position,r.text) for r in turns.itertuples() if r.utterance_id not in seen])
     for r in turns.itertuples():
         if r.utterance_id in seen:continue
         x,ctx=enc.features(source,r.session_id,r.position,r.text)

@@ -89,5 +89,28 @@ class RulesTests(unittest.TestCase):
             self.assertEqual(json.loads((out/'hydrogen_decisions.json').read_text()),commit['decisions'])
             self.assertEqual(json.loads((out/'conversation.json').read_text()),commit['conversation'])
 
+    def test_bge_dimension_and_warm_cache(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import numpy as np
+        import workflow
+        class FakeEmbedding:
+            @staticmethod
+            def list_supported_models():return [dict(model='test-bge',dim=768)]
+            def __init__(self,**kwargs):pass
+            def embed(self,texts,**kwargs):
+                for text in texts:yield np.ones(768,dtype=np.float32)/np.sqrt(768)
+        with tempfile.TemporaryDirectory() as folder:
+            with patch('fastembed.TextEmbedding',FakeEmbedding),patch.object(workflow,'context',return_value=dict(prior=[],task='task')):
+                enc=workflow.Encoder(Path(folder),dict(embedding_model='test-bge',embedding_threads=1,chunk_characters=500))
+                self.assertEqual(enc.vector('').shape,(768,))
+                enc.warm(None,[('s',1,'current')])
+                value,_=enc.features(None,'s',1,'current')
+                self.assertEqual(value.shape,(3072,))
+                np.testing.assert_allclose(value[:768],enc.vector('current'))
+                self.assertEqual(enc.db.execute('SELECT COUNT(*) FROM embeddings').fetchone()[0],2)
+                enc.db.close()
+
 
 if __name__=='__main__':unittest.main()

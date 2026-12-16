@@ -87,3 +87,14 @@ An atomic hydrogen_commit.json journal stores labels and conversation state toge
 The completed routing run accepted one of 1,238 turns provisionally and queued 1,237 for Hydrogen. Quant has 758 pending and one accepted. Verbal has 479 pending and zero accepted. This configuration provided negligible workload reduction. The similarity threshold alone rejected 1,234 turns. The fit probability threshold rejected 1,023 and the fine-label probability rejected 1,119, with overlap among gates. No thresholds were tuned after observing this result. Sixteen tests pass. Re-running predict resumes without duplicate rows. The first eight-target Hydrogen batch was prepared in dry mode with zero generation calls.
 
 Run python experiments/hybrid_hydrogen50/summarize.py --out annotation_work/hybrid_hydrogen50_v2 for aggregate outputs. Private report and full checkpoint remain in that output directory.
+
+## BGE-base comparison
+
+The isolated output directory is annotation_work/hybrid_hydrogen50_bge. It inherits the same teachers and target sessions from V2 and uses BAAI/bge-base-en-v1.5 through FastEmbed with quantized Qdrant/bge-base-en-v1.5-onnx-Q weights. Embedding dimension is 768 and the combined feature vector is 3072. MiniLM output remains preserved. CPU warmup deduplicates chunks and batches them by tokenizer length, committing after each batch. Rules and thresholds remain fixed for this comparison. Cosine score distributions differ between encoders, so acceptance counts under common thresholds cannot establish comparative annotation accuracy. The model is not fine-tuned, while the two LogisticRegression heads are trained on the inherited silver labels.
+
+```powershell
+python experiments/hybrid_hydrogen50/workflow.py train --out annotation_work/hybrid_hydrogen50_bge
+python experiments/hybrid_hydrogen50/workflow.py predict --out annotation_work/hybrid_hydrogen50_bge
+python experiments/hybrid_hydrogen50/workflow.py export --out annotation_work/hybrid_hydrogen50_bge
+python experiments/hybrid_hydrogen50/summarize.py --out annotation_work/hybrid_hydrogen50_bge
+```
