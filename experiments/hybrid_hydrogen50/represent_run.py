@@ -1,0 +1,75 @@
+"""R1/R2/R3 reuse with session-level shuffle controls. No ML or causal inference."""
+import argparse,json
+from pathlib import Path
+from collections import Counter
+import numpy as np
+import pandas as pd
+from workflow import read,config,dump,sha
+from core import represent,shuffled,STATES,LABELS
+
+def build(source,out,shuffles=20):
+    if out.exists():raise ValueError('Preserve existing representations')
+    if shuffles<1:raise ValueError('Positive shuffle count')
+    c,p=config(source);a=read(source/'annotations_provisional.csv');m=read(source/'sampling_manifest.csv');meta=read(Path(p['source'])/'sessions_private.csv').set_index('session_id')
+    if not a.utterance_id.is_unique:raise ValueError('Duplicate annotations')
+    out.mkdir(parents=True);features={k:[] for k in ['r1','r2','r3','combined']};sequences=[];transitions=[];edges=[];nodes=[];matrices=[];grams=[];controls=[];cohort=[];contrasts=[]
+    metrics=['r2_status_conditional_entropy','r2_status_self_rate','r3_w2_density','r3_w3_density','r3_w5_density','r3_w5_reciprocity','r3_w5_edge_entropy']
+    for sid,f in a.groupby('session_id',sort=True):
+        manifest=m.set_index('session_id').loc[sid];complete=f.annotation_status.eq('PROVISIONAL').all() and len(f)==manifest.turns;cohort.append(dict(session_id=sid,represented=bool(complete),eligible=len(f),annotated=int(f.annotation_status.eq('PROVISIONAL').sum())))
+        if not complete:continue
+        row=meta.loc[sid]
+        if str(row.valid).lower()!='true' or row.split!='development' or str(row.e5_holdout).lower()!='false' or str(row.repeat_participant).lower()!='false':raise ValueError('Unauthorized session')
+        f=f.sort_values('trajectory_position');seq=[r.primary_label if r.fit_status=='EXACT_FIT' else r.fit_status for r in f.itertuples()]
+        if not set(seq)<=set(STATES):raise ValueError('Invalid states')
+        base=dict(session_id=sid,domain=manifest.domain,tutor=manifest.tutor,wave=int(manifest.get('wave',1)),length_stratum=int(manifest.length_stratum),split='development',pretest=row.pretest,posttest=row.posttest)
+        r1,r2,r3,t,g,centrality,ng=represent(seq);assert sum(r1['count_'+k] for k in STATES)==len(seq)
+        flat={**{'r1_'+k:v for k,v in r1.items()},**{'r2_'+k:v for k,v in r2.items()},**{'r3_'+k:v for k,v in r3.items()}}
+        for key,value in [('r1',r1),('r2',r2),('r3',r3),('combined',flat)]:features[key].append({**base,**value})
+        sequences.extend(dict(session_id=sid,utterance_id=r.utterance_id,trajectory_position=r.trajectory_position,state=state) for r,state in zip(f.itertuples(),seq))
+        for level,table in t.items():transitions.extend(dict(session_id=sid,level=level,**item) for item in table)
+        adjacent=Counter((x,y) for x,y in zip(seq,seq[1:]))
+        assert sum(adjacent.values())==max(0,len(seq)-1)
+        for window,table in g.items():
+            assert sum(r['count'] for r in table)==sum(max(0,len(seq)-lag) for lag in range(1,window+1))
+            if window==1:assert Counter({(r['source'],r['target']):r['count'] for r in table})==adjacent
+            edges.extend(dict(session_id=sid,window=window,**item) for item in table);nodes.extend(dict(session_id=sid,window=window,**item) for item in centrality[window]);weights=Counter()
+            for item in table:weights[item['source'],item['target']]+=item['weight']
+            matrices.extend(dict(session_id=sid,window=window,source=x,target=y,weight=weights[x,y]) for x in STATES for y in STATES)
+        for n,counts in ng.items():grams.extend(dict(session_id=sid,n=n,sequence='|'.join(k),count=v) for k,v in counts.items())
+        samples=[]
+        for rep in range(shuffles):
+            control=shuffled(seq,sid,rep,c['seed']);assert Counter(control)==Counter(seq)
+            cr1,cr2,cr3,*_=represent(control);assert cr1==r1
+            values={**{'r2_'+k:v for k,v in cr2.items()},**{'r3_'+k:v for k,v in cr3.items()}};samples.append(values)
+            controls.append(dict(session_id=sid,replicate=rep,seed=c['seed'],sequence=json.dumps(control),**values))
+        for metric in metrics:contrasts.append(dict(session_id=sid,domain=base['domain'],wave=base['wave'],length_stratum=base['length_stratum'],metric=metric,real=flat[metric],shuffle_mean=float(np.mean([r[metric] for r in samples])),difference=flat[metric]-float(np.mean([r[metric] for r in samples]))))
+    for name,table in list(features.items())+[('sequences',sequences),('transitions',transitions),('graph_edges_by_lag',edges),('graph_nodes',nodes),('graph_matrices',matrices),('ngrams',grams),('shuffle_controls',controls),('cohort_status',cohort),('paired_order_contrasts',contrasts)]:pd.DataFrame(table).to_csv(out/(name+'_features.csv' if name in features else name+'.csv'),index=False)
+    full=m.merge(pd.DataFrame(features['combined']),on=['session_id','domain','tutor','length_stratum']+(['wave'] if 'wave' in m else []),how='left',validate='one_to_one') if features['combined'] else m
+    full.to_csv(out/'combined_all_sessions.csv',index=False)
+    descriptions=[]
+    for name in ['r1','r2','r3']:
+        f=pd.DataFrame(features[name])
+        if not len(f):continue
+        numeric=[k for k in f.select_dtypes(include='number') if k not in ['pretest','posttest','wave','length_stratum']]
+        for domain,part in [('ALL',f)]+list(f.groupby('domain')):
+            for metric in numeric:
+                x=part[metric];descriptions.append(dict(method=name,domain=domain,metric=metric,n=len(x),mean=float(x.mean()),std=float(x.std()) if len(x)>1 else None,median=float(x.median()),minimum=float(x.min()),maximum=float(x.max())))
+    pd.DataFrame(descriptions).to_csv(out/'representation_statistics.csv',index=False)
+    intervals=[];rng=np.random.default_rng(c['seed'])
+    paired=pd.DataFrame(contrasts)
+    for metric,f in paired.groupby('metric') if len(paired) else []:
+        for domain,part in [('ALL',f)]+list(f.groupby('domain')):
+            strata=[g.difference.to_numpy() for _,g in part.groupby(['wave','domain','length_stratum'])];draw=[]
+            for _ in range(2000):draw.append(float(np.concatenate([g[rng.integers(0,len(g),len(g))] for g in strata]).mean()))
+            intervals.append(dict(domain=domain,metric=metric,sessions=len(part),mean_real=float(part.real.mean()),mean_shuffle=float(part.shuffle_mean.mean()),mean_difference=float(part.difference.mean()),lower=float(np.quantile(draw,.025)),upper=float(np.quantile(draw,.975))))
+    pd.DataFrame(intervals).to_csv(out/'paired_bootstrap_intervals.csv',index=False)
+    summary=dict(status='COMPLETE_REPRESENTATIONS' if len(features['r1'])==len(m) else 'PARTIAL',selected_sessions=len(m),represented_sessions=len(features['r1']),represented_turns=len(sequences),shuffle_replicates=shuffles,bootstrap_replicates=2000,seed=c['seed'],annotation_sha256=sha(source/'annotations_provisional.csv'),core_sha256=sha(Path(__file__).resolve().parents[1]/'behavioral_representation/core.py'),quality_verified=False)
+    dump(out/'statistics.json',summary)
+    text='# Behavioral representations of provisional annotations\n\n'+json.dumps(summary,indent=2)+'\n\n'
+    text+='R1 measures 14 labels, six groups, diversity and unresolved rates. R2 uses adjacent eligible learner utterances and retains unresolved states. R3 uses directed ordered co-occurrences at cumulative learner-turn distances 1, 2, 3 and 5, with 1/distance weights divided by the number of eligible pairs. Adjacency and nonadjacency remain separate. R3 includes strengths, PageRank, density, reciprocity and entropy. These edges do not establish causal or semantic dependency.\n\n'
+    text+='Twenty within-session permutations preserve the full state composition. R1 invariance, adjacent R2/R3 count agreement and window pair counts are asserted for every represented session. Paired contrasts compare real order with each session mean over shuffled controls. Two thousand bootstrap draws resample sessions within wave, domain and length stratum. Intervals describe selected order summaries conditional on unvalidated labels. They establish neither predictive value nor educational effectiveness. No ML, label-quality assessment, holdout access or score-driven feature selection is performed. Pretest and posttest are attached only after annotation for future analyses.\n\n'
+    if intervals:text+=pd.DataFrame(intervals).to_string(index=False)+'\n'
+    (out/'report.md').write_text(text,encoding='utf8');print(json.dumps(summary,indent=2))
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--source',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--shuffles',type=int,default=20);a=p.parse_args();build(a.source,a.out,a.shuffles)

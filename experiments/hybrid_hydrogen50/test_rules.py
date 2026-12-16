@@ -112,5 +112,13 @@ class RulesTests(unittest.TestCase):
                 self.assertEqual(enc.db.execute('SELECT COUNT(*) FROM embeddings').fetchone()[0],2)
                 enc.db.close()
 
+    def test_alignment_discards_only_committed_extras(self):
+        from hydrogen import align_labels
+        result,discarded=align_labels([{'utterance_id':'done'},{'utterance_id':'b'},{'utterance_id':'a'}],[{'utterance_id':'a'},{'utterance_id':'b'}],['done'])
+        self.assertEqual([r['utterance_id'] for r in result],['a','b'])
+        self.assertEqual(discarded,['done'])
+        with self.assertRaises(ValueError):align_labels([{'utterance_id':'unknown'},{'utterance_id':'a'}],[{'utterance_id':'a'}],[])
+        with self.assertRaises(ValueError):align_labels([{'utterance_id':'a'},{'utterance_id':'a'}],[{'utterance_id':'a'}],[])
+
 
 if __name__=='__main__':unittest.main()

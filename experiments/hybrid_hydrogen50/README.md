@@ -98,3 +98,37 @@ python experiments/hybrid_hydrogen50/workflow.py predict --out annotation_work/h
 python experiments/hybrid_hydrogen50/workflow.py export --out annotation_work/hybrid_hydrogen50_bge
 python experiments/hybrid_hydrogen50/summarize.py --out annotation_work/hybrid_hydrogen50_bge
 ```
+
+## Authorized Hydrogen completion and statistical analysis
+
+The user authorized full BGE routing and Hydrogen annotation after training on 2026-12-17. Each call sets useG1Credits=false through --settings. This replaces the earlier manual overage attestation requirement. The compatibility flag remains accepted but is not required. This setting is documented at https://antigravity.google/docs/cli/credits/ . The existing two-window quota cap and reserve remain fixed.
+
+After the first live batch succeeds, the supervisor can continue sequentially. Stop and preserve logs on CLI errors, invalid output, unknown server outcomes or exhausted quota. No second assessor or quality validation is claimed. Technical schema and integrity validation remain mandatory for usable outputs.
+
+```powershell
+python experiments/hybrid_hydrogen50/supervise.py --out annotation_work/hybrid_hydrogen50_bge --execute --max-batches 1
+python experiments/hybrid_hydrogen50/statistics_run.py --out annotation_work/hybrid_hydrogen50_bge --replicates 2000
+```
+
+Statistics cover primary EXACT_FIT label and six-group distributions, per-session rates, fit-status coverage, domain contrasts, cluster bootstrap intervals within sampling strata, adjacent transition counts and probabilities, bigrams, trigrams, unresolved inventories, actual token usage and a basic figure. They describe provisional annotations in this selected sample. Bootstrap does not account for semantic labeling error. Full-dataset population estimates, causal conclusions, human-reference accuracy and inter-rater agreement are not supported. Partial outputs retain explicit pending counts.
+
+## Two-wave extension and R1/R2/R3
+
+A second disjoint 50-session development sample uses seed 20261218 and 25 sessions per domain. It excludes all teacher sessions, the first sample, repeats and E1/E5 holdouts. The frozen BGE classifier is reused without retraining. Sampling seed and original classifier training seed are distinct in provenance. New embeddings may be prepared while first-wave annotation runs. Second-wave prediction and annotation begin after the first wave is complete. The quota ledger is shared across waves to retain the existing two-window cap.
+
+The observed second sample has 1,104 eligible turns. The two selected waves together contain 100 sessions and 2,342 eligible turns. continue_wave2.ps1 waits for first-wave annotation and embedding preparation, then runs second-wave routing, Hydrogen, per-wave statistics, pooled statistics and representation construction. Partial results preserve all pending turns. Only fully annotated sessions enter R1/R2/R3. The all-session feature table retains unrepresented sessions with missing features.
+
+```powershell
+python experiments/hybrid_hydrogen50/extend_run.py prepare --parent annotation_work/hybrid_hydrogen50_bge --out annotation_work/hybrid_hydrogen50_bge_wave2 --seed 20261218
+python experiments/hybrid_hydrogen50/extend_run.py warm --out annotation_work/hybrid_hydrogen50_bge_wave2
+python experiments/hybrid_hydrogen50/workflow.py predict --out annotation_work/hybrid_hydrogen50_bge_wave2
+python experiments/hybrid_hydrogen50/workflow.py export --out annotation_work/hybrid_hydrogen50_bge_wave2
+python experiments/hybrid_hydrogen50/supervise.py --out annotation_work/hybrid_hydrogen50_bge_wave2 --execute --max-batches 500
+python experiments/hybrid_hydrogen50/extend_run.py merge --parent annotation_work/hybrid_hydrogen50_bge --second annotation_work/hybrid_hydrogen50_bge_wave2 --out annotation_work/hybrid_bge100
+python experiments/hybrid_hydrogen50/statistics_run.py --out annotation_work/hybrid_bge100
+python experiments/hybrid_hydrogen50/represent_run.py --source annotation_work/hybrid_bge100 --out annotation_work/hybrid_bge100/representations --shuffles 20
+```
+
+R1/R2/R3 directly reuse behavioral_representation/core.py. R3 windows are distances among eligible learner utterances. Twenty seeded within-session permutations preserve all labels and unresolved states. Representation descriptive statistics and 2,000 paired session bootstrap replicates compare selected real-order metrics against the per-session shuffle mean. Pooled bootstraps preserve wave, domain and length strata. These analyses do not establish learning effectiveness, predictive value or independent label validity.
+
+Live CLI integration required an object-root output schema and a primary-label string validated locally because empty enum entries were rejected by the server. Previously committed extra IDs can be discarded, while duplicate or unknown IDs and missing targets remain errors. Original response logs and alignment records are preserved. These are transport repairs, with Wang T0 and semantic gates unchanged.
