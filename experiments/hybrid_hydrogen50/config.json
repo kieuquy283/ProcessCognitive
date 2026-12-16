@@ -1,0 +1,16 @@
+{
+  "version": "hybrid50-v1-unvalidated",
+  "seed": 20261217,
+  "sample_per_domain": 25,
+  "length_strata_quotas": [8, 9, 8],
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_threads": 4,
+  "chunk_characters": 500,
+  "semantic_probability": 0.85,
+  "semantic_margin": 0.20,
+  "minimum_examples_per_label": 20,
+  "hydrogen_model": "gemini-4-hydrogen-medium",
+  "batch_sessions": 3,
+  "quota_reserve_fraction": 0.20,
+  "maximum_quota_windows": 2
+}
