@@ -17,6 +17,12 @@ def candidates(text, previous_ai):
     if re.search(r'\b(why|because)\b',text):
         result.append(dict(rule_id='reasoning-candidate-v1',candidates=['REQ','RE'],
                            boundary=True,reason='Reasoning marker alone does not identify dialogue function'))
+    if previous_ai.strip().endswith('?') and len(text.split())<=5:
+        result.append(dict(rule_id='short-answer-after-question-v2',candidates=['C','P','RE','A','AP','RFN'],boundary=True,reason='Short response needs task and question interpretation'))
+    if re.search(r'\b(actually|correction|i meant)\b',text):
+        result.append(dict(rule_id='self-correction-v2',candidates=['C','P','RE','RF'],boundary=True,reason='Correction may express several Wang functions'))
+    if re.search(r'\b(next question|next problem|just the answer|be concise)\b',text):
+        result.append(dict(rule_id='task-navigation-v2',candidates=['PQ','REQ','OT'],boundary=True,reason='Task or response control needs semantic adjudication'))
     return result
 
 

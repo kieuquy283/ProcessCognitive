@@ -42,7 +42,14 @@ def decode_result(stdout):
 
 
 def run(a):
-    c,p=config(a.out);batch(a)
+    c,p=config(a.out)
+    # Replay the latest atomic commit if interruption split materialized files.
+    journal=a.out/'hydrogen_commit.json'
+    if journal.exists():
+        committed=json.loads(journal.read_text(encoding='utf8'))
+        dump(a.out/'hydrogen_decisions.json',committed['decisions'])
+        dump(a.out/'conversation.json',committed['conversation'])
+    batch(a)
     packet=json.loads((a.out/'next_batch.json').read_text(encoding='utf8'))
     if not packet:print('No pending Hydrogen targets');return
     if not a.execute:
@@ -65,9 +72,17 @@ def run(a):
     if weekly['remaining_fraction']<=0 or available<=c['quota_reserve_fraction'] or consumed>=1-c['quota_reserve_fraction']:
         raise ValueError('PAUSED_QUOTA: preserve reserve or wait for next allowed window')
     log=a.out/'hydrogen_logs';log.mkdir(exist_ok=True)
+    if list(log.glob('*.timeout.json')):raise ValueError('Unreconciled timeout requires recovery before new generation')
+    costs=[]
+    for f in log.glob('*.usage.json'):
+        u=json.loads(f.read_text());cost=u.get('quota_cost',0)
+        if cost>0:costs.append(cost)
+    if costs and available-c['quota_reserve_fraction']<max(costs)*1.5:raise ValueError('PAUSED_QUOTA: predicted batch cost exceeds reserve')
     state_file=a.out/'conversation.json'
     state=json.loads(state_file.read_text()) if state_file.exists() else {}
-    session_ids=sorted(r['utterance_id'].rsplit('|',1)[0] for r in packet)
+    packet_sessions={r['utterance_id'].rsplit('|',1)[0] for r in packet}
+    groups=json.loads((a.out/'batch_groups.json').read_text())
+    session_ids=next(g for g in groups if packet_sessions<=set(g))
     # Resume only while the exact same independent session group remains active.
     continuing=state.get('sessions')==session_ids
     prompts=[]
@@ -100,7 +115,11 @@ Provide short evidence and reason, not chain of thought. Earlier context remains
     dump(prefix.with_suffix('.request.json'),dict(prompt=prompts,context_sha=sha(a.out/'next_batch.json'),quota=snapshot))
     working=a.out/'worker';working.mkdir(exist_ok=True)
     wire=json.dumps(dict(event='user',message=dict(content=prompt)),ensure_ascii=False)+'\n'
-    r=subprocess.run(command,input=wire,capture_output=True,text=True,encoding='utf8',cwd=working,timeout=210)
+    try:
+        r=subprocess.run(command,input=wire,capture_output=True,text=True,encoding='utf8',cwd=working,timeout=210)
+    except subprocess.TimeoutExpired as error:
+        dump(prefix.with_suffix('.timeout.json'),dict(status='UNKNOWN_SERVER_RESULT',stdout=str(error.stdout or ''),stderr=str(error.stderr or '')))
+        raise ValueError('Unknown server result after timeout; reconcile before retry') from error
     prefix.with_suffix('.stdout.json').write_text(r.stdout,encoding='utf8')
     prefix.with_suffix('.stderr.txt').write_text(r.stderr,encoding='utf8')
     if r.returncode:raise ValueError('Hydrogen failed; inspect private log')
@@ -113,14 +132,17 @@ Provide short evidence and reason, not chain of thought. Earlier context remains
     file=a.out/'hydrogen_decisions.json';old=json.loads(file.read_text(encoding='utf8')) if file.exists() else []
     if set(r['utterance_id'] for r in old)&set(r['utterance_id'] for r in labels):raise ValueError('Duplicate decision')
     for row in labels:row.update(model=c['hydrogen_model'],quality='UNVALIDATED_PROVISIONAL',batch=number)
-    dump(file,old+labels)
     reported=answer.get('usage',{})
     previous=state.get('reported_usage',{}) if continuing else {}
     delta={k:v-previous.get(k,0) for k,v in reported.items() if isinstance(v,(int,float))}
     if any(v<0 for v in delta.values()):raise ValueError('Unexpected token counter reset; inspect log')
-    dump(state_file,dict(sessions=session_ids,conversation_id=answer['conversation_id'],reported_usage=reported,
-        positions={r['utterance_id'].rsplit('|',1)[0]:int(r['utterance_id'].rsplit('|',1)[1]) for r in packet}))
-    dump(prefix.with_suffix('.usage.json'),dict(reported_cumulative_usage=reported,incremental_usage=delta,quota_after=quota(exe)[0]))
+    next_state=dict(sessions=session_ids,conversation_id=answer['conversation_id'],reported_usage=reported,
+        positions={r['utterance_id'].rsplit('|',1)[0]:int(r['utterance_id'].rsplit('|',1)[1]) for r in packet})
+    dump(journal,dict(decisions=old+labels,conversation=next_state))
+    dump(file,old+labels);dump(state_file,next_state)
+    after,after_buckets=quota(exe)
+    cost=available-after_buckets['5h']['remaining_fraction'] if after_buckets['5h']['reset_time']==current['reset_time'] else None
+    dump(prefix.with_suffix('.usage.json'),dict(reported_cumulative_usage=reported,incremental_usage=delta,quota_after=after,quota_cost=cost))
     print('Saved',len(labels),'provisional decisions')
 
 

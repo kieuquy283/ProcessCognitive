@@ -1,6 +1,6 @@
 # Hybrid rule + semantic + Hydrogen, 50 sessions
 
-This is a separate unvalidated annotation method. It does not replace E1T or modify Wang T0. Private outputs stay in annotation_work/hybrid_hydrogen50/. This implementation uses existing behavioral_representation utilities for causal context, SHA256 and Wang codes.
+This is a separate unvalidated annotation method. It does not replace E1T or modify Wang T0. Private outputs stay in annotation_work/hybrid_hydrogen50_v2/. This implementation uses existing behavioral_representation utilities for causal context, SHA256 and Wang codes.
 
 ## Data flow
 
@@ -9,7 +9,7 @@ This is a separate unvalidated annotation method. It does not replace E1T or mod
 3. Rules emit candidate signals only. They cannot finalize Wang labels alone. Boundary/conflict signals route to Hydrogen even if the semantic classifier is confident.
 4. CPU semantic model uses frozen MiniLM ONNX embeddings plus two Logistic Regression heads for fit status and fine label. Features combine current turn, last permitted AI response, current task and mean embeddings of all permitted earlier messages. Long text is split by characters. This is lossy; encoder tokenization may still truncate chunks, and pooled history does not preserve all ordering information. It is a new representation, not equivalent to full-context LLM judgment.
 5. Provisional acceptance requires predicted EXACT_FIT, at least 20 teacher examples for that label, probability >= .85 and top-two margin >= .20. These are fixed engineering thresholds, not calibrated accuracy guarantees. Other statuses and sparse classes go to Hydrogen. Unsupported labels remain declared in semantic_metadata.json.
-6. A Hydrogen batch contains at most three targets from different sessions. Each is the earliest pending Hydrogen target in its session. Full permitted prefix is included on a fresh conversation. When the same group resumes, only unseen preceding messages are appended. No future dialogue, teacher labels, rules or semantic predictions are shown to Hydrogen. When the active group changes, start a fresh conversation rather than retaining unrelated completed-session context. This first implementation selects groups deterministically by session ID, not yet by context token length.
+6. A Hydrogen batch contains at most eight targets from different sessions. Each is the earliest pending Hydrogen target in its session. Full permitted prefix is included on a fresh conversation. When the same group resumes, only unseen preceding messages are appended. No future dialogue, teacher labels, rules or semantic predictions are shown to Hydrogen. Groups are fixed by pending queue length. Start a fresh conversation after the entire group finishes.
 7. Validate returned IDs and schema, save logs/usage and checkpoint, then export merged provisional decisions. Pending rows keep empty fit_status, not invented NO_FIT or INSUFFICIENT_CONTEXT.
 
 Assessment-bearing current messages are conservatively withheld from semantic embeddings and Hydrogen, and routed for LLM review of the remaining context. Raw originals remain in private output only. This can produce insufficient context; the filter can also over-remove material and cannot detect every indirect disclosure. It is a context-safety filter, not a behavior-label rule.
@@ -23,7 +23,7 @@ Sampling seed 20261217. The current frozen sample has 50 sessions and 1,238 turn
 From the research worktree root annotation_work/e1t_source/:
 
 ```powershell
-$outputPath = '../hybrid_hydrogen50'
+$outputPath = '../hybrid_hydrogen50_v2'
 python -m unittest discover -s experiments/hybrid_hydrogen50 -p test_*.py -v
 python experiments/hybrid_hydrogen50/workflow.py doctor --out $outputPath
 python experiments/hybrid_hydrogen50/workflow.py validate --out $outputPath
@@ -58,7 +58,7 @@ python experiments/hybrid_hydrogen50/supervise.py --out $outputPath --execute --
 
 Inspect the first actual batch before increasing max-batches. To run multiple sequential batches, raise the explicit maximum. Use the same output directory to resume after a reset. A new five-hour window is recorded separately. If the second window ends before all targets finish, report PARTIAL.
 
-The adapter sends a single stream-json prompt through stdin per process, resumes the saved conversation while the group is unchanged, and closes stdin after the prompt. This avoids Windows command-line length limits. It reads one result event, applies a file JSON Schema, fixed Hydrogen Medium, plan mode and sandbox. It records cumulative and incremental usage separately. It never uses bypass-permission flags. The prompt forbids tool use. This mode is an agent interface, not a guarantee that every model avoids attempting a tool; permission failures and other non-success results halt execution and preserve logs. Account quota changes include unrelated activity if any. The paid model path has not been exercised during implementation; a first live batch remains required to verify server behavior and account settings.
+The adapter sends a single stream-json prompt through stdin per process, resumes the saved conversation for a fixed session group, and closes stdin after the prompt. This avoids Windows command-line length limits. It reads one result event, applies a file JSON Schema, fixed Hydrogen Medium, plan mode and sandbox. It records cumulative and incremental usage separately. It never uses bypass-permission flags. The prompt forbids tool use. This mode is an agent interface, not a guarantee that every model avoids attempting a tool; permission failures and other non-success results halt execution and preserve logs. Account quota changes include unrelated activity if any. The paid model path has not been exercised during implementation; a first live batch remains required to verify server behavior and account settings.
 
 ```powershell
 python experiments/hybrid_hydrogen50/workflow.py export --out $outputPath
@@ -69,3 +69,15 @@ Outputs include sampling_manifest.csv, turns_private.csv, teachers_private.csv, 
 ## Completion meaning
 
 PROVISIONAL_COMPLETE means every eligible sampled turn has a machine decision and integrity checks pass. It does not mean independent validation, human ground truth, or proven savings. No claim of 54% routing or 650 turns per window is encoded in the algorithm. Actual routing and quota consumption determine the outcome. No label or threshold is changed to force completion within two windows.
+
+## V2 implementation
+
+The prepared V2 run uses annotation_work/hybrid_hydrogen50_v2 and preserves V1 files and the same 50-session manifest. Run commands from the main checkout with --out annotation_work/hybrid_hydrogen50_v2, or use the relative worktree path above.
+
+V2 checks fit-classifier probability >= .85 and margin >= .20 in addition to the fine-label gates. Five nearest EXACT_FIT teacher vectors must have at least .80 agreement with the proposed label, with maximum cosine similarity >= .85. These are conservative engineering choices. Similarity shares the embedding representation with the classifier and supplies correlated evidence. It is not an independent assessor. Semantic output supports a single primary label only. Multi-function behavior may require Hydrogen even where scores are high. No quality evaluation is claimed.
+
+Context filtering uses whole-word matching so probability is retained. Messages with assessment terms are still withheld conservatively, including possible false positives. Only authorized development text is selected in new SQL preparation. The inherited V1 sample is retained without resampling.
+
+V2 freezes groups of at most eight sessions ordered by pending queue length. Completed sessions remain members of their conversation group until the group is finished. This avoids restarting a conversation every time a session completes. Each call still presents at most one target per session. Actual server-side context retention remains untested. Positive observed quota cost receives a 1.5 safety multiplier before the next call. This cannot guarantee a 20% reserve against variable costs. Unreconciled timeouts block further generation and preserve available output because the server outcome may be unknown. No automatic retry spends quota.
+
+An atomic hydrogen_commit.json journal stores labels and conversation state together. Startup replays it to repair split materialized files. Local checks run before committing labels. Semantic routing and export reject invalid routes or primary labels. Source hashes, routing model/code hashes, and feature fingerprints prevent silent reuse of stale files. Cache chunks remain resumable. CPU training itself resumes from completed teacher_features.npy or recomputes using cached chunks.
